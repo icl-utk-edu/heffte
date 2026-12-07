@@ -73,6 +73,18 @@ namespace backend{
 
 /*!
  * \ingroup hefftefftw
+ * \brief Simple implementation of C++-14 std::exchange
+ */
+template<typename T, typename U>
+T simple_exchange(T& obj, U new_value) noexcept
+{
+    T old_value = std::move(obj);
+    obj = new_value;
+    return old_value;
+}
+
+/*!
+ * \ingroup hefftefftw
  * \brief Recognize the FFTW single precision complex type.
  */
 template<> struct is_ccomplex<fftwf_complex> : std::true_type{};
@@ -100,6 +112,21 @@ template<typename, direction> struct plan_fftw{};
  */
 template<direction dir>
 struct plan_fftw<std::complex<float>, dir>{
+    //! \brief Disallow copy, since object manage a pointer
+    plan_fftw(plan_fftw const &) = delete;
+    //! \brief Disallow copy, since object manage a pointer
+    plan_fftw &operator = (plan_fftw const &) = delete;
+
+    //! \brief Can move the pointer
+    plan_fftw(plan_fftw &&other)
+        : plan(simple_exchange(other.plan, nullptr)), align(other.align)
+    {}
+    //! \brief Can move the pointer
+    plan_fftw &operator = (plan_fftw &&other) {
+        plan_fftw<std::complex<float>, dir> tmp(std::move(other));
+        std::swap(plan, tmp.plan);
+        std::swap(align, tmp.align);
+    }
     /*!
      * \brief Constructor, takes inputs identical to fftwf_plan_many_dft().
      *
@@ -107,12 +134,16 @@ struct plan_fftw<std::complex<float>, dir>{
      * \param howmanyffts is the number of transforms in the batch
      * \param stride is the distance between entries of the same transform
      * \param dist is the distance between the first entries of consecutive sequences
+     * \param data is the array on which the transform will be called, or has the same alignment
+     * \param fftw_align is the alignment of \b data as reported by fftwf_alignment_of()
      */
-    plan_fftw(int size, int howmanyffts, int stride, int dist) :
-        plan(fftwf_plan_many_dft(1, &size, howmanyffts, nullptr, nullptr, stride, dist,
-                                                    nullptr, nullptr, stride, dist,
-                                                    (dir == direction::forward) ? FFTW_FORWARD : FFTW_BACKWARD, FFTW_ESTIMATE
-                                ))
+    plan_fftw(int size, int howmanyffts, int stride, int dist, std::complex<float> *data, int fftw_align)
+        : plan(fftwf_plan_many_dft(1, &size, howmanyffts,
+                                   reinterpret_cast<fftwf_complex *>(data), nullptr, stride, dist,
+                                   reinterpret_cast<fftwf_complex *>(data), nullptr, stride, dist,
+                                   (dir == direction::forward) ? FFTW_FORWARD : FFTW_BACKWARD, FFTW_ESTIMATE
+                                  )),
+          align(fftw_align)
         {}
     /*!
      * \brief Constructor, takes inputs identical to fftwf_plan_many_dft().
@@ -123,34 +154,54 @@ struct plan_fftw<std::complex<float>, dir>{
      * \param howmanyffts is the number of transforms in the batch
      * \param stride is the distance between entries of the same transform
      * \param dist is the distance between the first entries of consecutive sequences
+     * \param data is the array on which the transform will be called, or has the same alignment
+     * \param fftw_align is the alignment of \b data as reported by fftwf_alignment_of()
      */
-    plan_fftw(int size1, int size2, std::array<int, 2> const &embed, int howmanyffts, int stride, int dist){
+    plan_fftw(int size1, int size2, std::array<int, 2> const &embed,
+              int howmanyffts, int stride, int dist, std::complex<float> *data, int fftw_align)
+        : align(fftw_align)
+    {
         std::array<int, 2> size = {size2, size1};
 
+        fftwf_complex *fdata = reinterpret_cast<fftwf_complex *>(data);
+
         if (embed[0] == 0 and embed[1] == 0){
-            plan = fftwf_plan_many_dft(2, size.data(), howmanyffts, nullptr, nullptr, stride, dist,
-                                                    nullptr, nullptr, stride, dist,
-                                                    (dir == direction::forward) ? FFTW_FORWARD : FFTW_BACKWARD, FFTW_ESTIMATE
-                                      );
+            plan = fftwf_plan_many_dft(2, size.data(), howmanyffts, fdata, nullptr, stride, dist,
+                                       fdata, nullptr, stride, dist,
+                                       (dir == direction::forward) ? FFTW_FORWARD : FFTW_BACKWARD, FFTW_ESTIMATE
+                                       );
         }else{
-            plan = fftwf_plan_many_dft(2, size.data(), howmanyffts, nullptr, embed.data(), stride, dist,
-                                                    nullptr, embed.data(), stride, dist,
-                                                    (dir == direction::forward) ? FFTW_FORWARD : FFTW_BACKWARD, FFTW_ESTIMATE
+            plan = fftwf_plan_many_dft(2, size.data(), howmanyffts, fdata, embed.data(), stride, dist,
+                                       fdata, embed.data(), stride, dist,
+                                       (dir == direction::forward) ? FFTW_FORWARD : FFTW_BACKWARD, FFTW_ESTIMATE
                                       );
         }
     }
-    //! \brief Identical to the float-complex specialization.
-    plan_fftw(int size1, int size2, int size3){
+    /*!
+     * \brief Constructor, takes inputs identical to fftwf_plan_many_dft().
+     *
+     * \param size1 is the number of entries in a 3-D transform, dimension 1
+     * \param size2 is the number of entries in a 3-D transform, dimension 2
+     * \param size2 is the number of entries in a 3D transform, dimension 3
+     * \param data is the vector on which the transform will be called, or has the same alignment
+     * \param fftw_align is the alignment of \b data as reported by fftwf_alignment_of()
+     */
+    plan_fftw(int size1, int size2, int size3, std::complex<float> *data, int fftw_align)
+        : align(fftw_align)
+    {
         std::array<int, 3> size = {size3, size2, size1};
-        plan = fftwf_plan_many_dft(3, size.data(), 1, nullptr, nullptr, 1, 1, nullptr, nullptr, 1, 1,
+        fftwf_complex *fdata = reinterpret_cast<fftwf_complex *>(data);
+        plan = fftwf_plan_many_dft(3, size.data(), 1, fdata, nullptr, 1, 1, fdata, nullptr, 1, 1,
                                    (dir == direction::forward) ? FFTW_FORWARD : FFTW_BACKWARD, FFTW_ESTIMATE);
     }
     //! \brief Destructor, deletes the plan.
-    ~plan_fftw(){ fftwf_destroy_plan(plan); }
+    ~plan_fftw(){ if (plan != nullptr) fftwf_destroy_plan(plan); }
     //! \brief Custom conversion to the FFTW3 plan.
     operator fftwf_plan() const{ return plan; }
     //! \brief The FFTW3 opaque structure (pointer to struct).
-    fftwf_plan plan;
+    fftwf_plan plan = nullptr;
+    //! \brief Alignment for the specific plan
+    int align;
 };
 /*!
  * \ingroup hefftefftw
@@ -158,41 +209,69 @@ struct plan_fftw<std::complex<float>, dir>{
  */
 template<direction dir>
 struct plan_fftw<std::complex<double>, dir>{
+    //! \brief Disallow copy, since object manage a pointer
+    plan_fftw(plan_fftw const &) = delete;
+    //! \brief Disallow copy, since object manage a pointer
+    plan_fftw &operator = (plan_fftw const &) = delete;
+
+    //! \brief Can move the pointer
+    plan_fftw(plan_fftw &&other)
+        : plan(simple_exchange(other.plan, nullptr)), align(other.align)
+    {}
+    //! \brief Can move the pointer
+    plan_fftw &operator = (plan_fftw &&other) {
+        plan_fftw<std::complex<double>, dir> tmp(std::move(other));
+        std::swap(plan, tmp.plan);
+        std::swap(align, tmp.align);
+    }
+
     //! \brief Identical to the float-complex specialization.
-    plan_fftw(int size, int howmanyffts, int stride, int dist) :
-        plan(fftw_plan_many_dft(1, &size, howmanyffts, nullptr, nullptr, stride, dist,
-                                                   nullptr, nullptr, stride, dist,
-                                                   (dir == direction::forward) ? FFTW_FORWARD : FFTW_BACKWARD, FFTW_ESTIMATE
-                               ))
+    plan_fftw(int size, int howmanyffts, int stride, int dist, std::complex<double> *data, int fftw_align)
+        : plan(fftw_plan_many_dft(1, &size, howmanyffts,
+                                  reinterpret_cast<fftw_complex *>(data), nullptr, stride, dist,
+                                  reinterpret_cast<fftw_complex *>(data), nullptr, stride, dist,
+                                  (dir == direction::forward) ? FFTW_FORWARD : FFTW_BACKWARD, FFTW_ESTIMATE
+                                 )),
+        align(fftw_align)
         {}
     //! \brief Identical to the float-complex specialization.
-    plan_fftw(int size1, int size2, std::array<int, 2> const &embed, int howmanyffts, int stride, int dist){
+    plan_fftw(int size1, int size2, std::array<int, 2> const &embed,
+              int howmanyffts, int stride, int dist, std::complex<double> *data, int fftw_align)
+        : align(fftw_align)
+    {
         std::array<int, 2> size = {size2, size1};
 
+        fftw_complex *ddata = reinterpret_cast<fftw_complex *>(data);
+
         if (embed[0] == 0 and embed[1] == 0){
-            plan = fftw_plan_many_dft(2, size.data(), howmanyffts, nullptr, nullptr, stride, dist,
-                                                      nullptr, nullptr, stride, dist,
-                                                      (dir == direction::forward) ? FFTW_FORWARD : FFTW_BACKWARD, FFTW_ESTIMATE
+            plan = fftw_plan_many_dft(2, size.data(), howmanyffts, ddata, nullptr, stride, dist,
+                                      ddata, nullptr, stride, dist,
+                                      (dir == direction::forward) ? FFTW_FORWARD : FFTW_BACKWARD, FFTW_ESTIMATE
                                      );
         }else{
-            plan = fftw_plan_many_dft(2, size.data(), howmanyffts, nullptr, embed.data(), stride, dist,
-                                                      nullptr, embed.data(), stride, dist,
-                                                      (dir == direction::forward) ? FFTW_FORWARD : FFTW_BACKWARD, FFTW_ESTIMATE
+            plan = fftw_plan_many_dft(2, size.data(), howmanyffts, ddata, embed.data(), stride, dist,
+                                      ddata, embed.data(), stride, dist,
+                                      (dir == direction::forward) ? FFTW_FORWARD : FFTW_BACKWARD, FFTW_ESTIMATE
                                      );
         }
     }
     //! \brief Identical to the float-complex specialization.
-    plan_fftw(int size1, int size2, int size3){
+    plan_fftw(int size1, int size2, int size3, std::complex<double> *data, int fftw_align)
+        : align(fftw_align)
+    {
         std::array<int, 3> size = {size3, size2, size1};
-        plan = fftw_plan_many_dft(3, size.data(), 1, nullptr, nullptr, 1, 1, nullptr, nullptr, 1, 1,
+        fftw_complex *ddata = reinterpret_cast<fftw_complex *>(data);
+        plan = fftw_plan_many_dft(3, size.data(), 1, ddata, nullptr, 1, 1, ddata, nullptr, 1, 1,
                                   (dir == direction::forward) ? FFTW_FORWARD : FFTW_BACKWARD, FFTW_ESTIMATE);
     }
     //! \brief Identical to the float-complex specialization.
-    ~plan_fftw(){ fftw_destroy_plan(plan); }
+    ~plan_fftw(){ if (plan != nullptr) fftw_destroy_plan(plan); }
     //! \brief Identical to the float-complex specialization.
     operator fftw_plan() const{ return plan; }
     //! \brief Identical to the float-complex specialization.
-    fftw_plan plan;
+    fftw_plan plan = nullptr;
+    //! \brief Alignment for the specific plan
+    int align;
 };
 
 /*!
@@ -268,35 +347,19 @@ public:
 
     //! \brief Forward fft, float-complex case.
     void forward(std::complex<float> data[], std::complex<float>*) const override{
-        make_plan(cforward);
-        for(int i=0; i<blocks; i++){
-            fftwf_complex* block_data = reinterpret_cast<fftwf_complex*>(data + i * block_stride);
-            fftwf_execute_dft(*cforward, block_data, block_data);
-        }
+        execute(cforward, data);
     }
     //! \brief Backward fft, float-complex case.
     void backward(std::complex<float> data[], std::complex<float>*) const override{
-        make_plan(cbackward);
-        for(int i=0; i<blocks; i++){
-            fftwf_complex* block_data = reinterpret_cast<fftwf_complex*>(data + i * block_stride);
-            fftwf_execute_dft(*cbackward, block_data, block_data);
-        }
+        execute(cbackward, data);
     }
     //! \brief Forward fft, double-complex case.
     void forward(std::complex<double> data[], std::complex<double>*) const override{
-        make_plan(zforward);
-        for(int i=0; i<blocks; i++){
-            fftw_complex* block_data = reinterpret_cast<fftw_complex*>(data + i * block_stride);
-            fftw_execute_dft(*zforward, block_data, block_data);
-        }
+        execute(zforward, data);
     }
     //! \brief Backward fft, double-complex case.
     void backward(std::complex<double> data[], std::complex<double>*) const override{
-        make_plan(zbackward);
-        for(int i=0; i<blocks; i++){
-            fftw_complex* block_data = reinterpret_cast<fftw_complex*>(data + i * block_stride);
-            fftw_execute_dft(*zbackward, block_data, block_data);
-        }
+        execute(zbackward, data);
     }
 
     //! \brief Converts the real data to complex and performs float-complex forward transform.
@@ -326,25 +389,75 @@ public:
     size_t workspace_size() const override{ return 0; }
 
 private:
-    //! \brief Helper template to create the plan.
+    /*!
+     * \brief Template execute for the given direction and list of plans
+     *
+     * The list is needed to keep track of the plan alignments, depending on the way that
+     * FFTW has been compiled, the may be only one plan in the list corresponding to alignment 0.
+     * But multiple alignments may be present.
+     */
     template<typename scalar_type, direction dir>
-    void make_plan(std::unique_ptr<plan_fftw<scalar_type, dir>> &plan) const{
-        if (not plan){
-            if (dist == 0)
-                plan = std::unique_ptr<plan_fftw<scalar_type, dir>>(new plan_fftw<scalar_type, dir>(size, size2, howmanyffts));
-            else if (size2 == 0)
-                plan = std::unique_ptr<plan_fftw<scalar_type, dir>>(new plan_fftw<scalar_type, dir>(size, howmanyffts, stride, dist));
-            else
-                plan = std::unique_ptr<plan_fftw<scalar_type, dir>>(new plan_fftw<scalar_type, dir>(size, size2, embed, howmanyffts, stride, dist));
+    void execute(std::vector<plan_fftw<scalar_type, dir>> &list, scalar_type data[]) const{
+        // default plan, using the alignment of data, take an integer index in case of realloc
+        size_t const iplan = get_plan(list, data);
+        execute_dft(list[iplan], data);
+        // if using multiple blocks, check the alignment of each block
+        for(int i=1; i<blocks; i++){
+            scalar_type* block_data = data + i * block_stride;
+            int const align = get_fftw_align(block_data);
+            if (align != list[iplan].align) { // the block-shift resulted in new alignment
+                size_t const iplan2 = get_plan(list, block_data, align);
+                execute_dft(list[iplan2], block_data);
+            } else
+                // the block has the same alignment, can reuse
+                execute_dft(list[iplan], block_data);
         }
+    }
+    //! \brief Overload for easy access to fftwf_execute_dft()
+    static void execute_dft(fftwf_plan const &plan, std::complex<float> data[]) {
+        fftwf_complex *fdata = reinterpret_cast<fftwf_complex *>(data);
+        fftwf_execute_dft(plan, fdata, fdata);
+    }
+    //! \brief Overload for easy access to fftw_execute_dft()
+    static void execute_dft(fftw_plan const &plan, std::complex<double> data[]) {
+        fftw_complex *ddata = reinterpret_cast<fftw_complex *>(data);
+        fftw_execute_dft(plan, ddata, ddata);
+    }
+    //! \brief Overload for easy access to fftwf_alignment_of()
+    static int get_fftw_align(std::complex<float> data[]) {
+        return fftwf_alignment_of(reinterpret_cast<float *>(data));
+    }
+    //! \brief Overload for easy access to fftw_alignment_of()
+    static int get_fftw_align(std::complex<double> data[]) {
+        return fftw_alignment_of(reinterpret_cast<double *>(data));
+    }
+    //! \brief Linear search for a plan with given alignment, adds a new plan if needed
+    template<typename scalar_type, direction dir>
+    size_t get_plan(std::vector<plan_fftw<scalar_type, dir>> &list,
+                    scalar_type *data, int align_guess = -1) const
+    {
+        int const align = (align_guess >= 0) ? align_guess : get_fftw_align(data);
+
+        for (size_t i = 0; i < list.size(); i++)
+            if (list[i].align == align)
+                return i;
+
+        if (dist == 0)
+            list.emplace_back(size, size2, howmanyffts, data, align);
+        else if (size2 == 0)
+            list.emplace_back(size, howmanyffts, stride, dist, data, align);
+        else
+            list.emplace_back(size, size2, embed, howmanyffts, stride, dist, data, align);
+
+        return list.size() - 1;
     }
 
     int size, size2, howmanyffts, stride, dist, blocks, block_stride, total_size;
     std::array<int, 2> embed;
-    mutable std::unique_ptr<plan_fftw<std::complex<float>, direction::forward>> cforward;
-    mutable std::unique_ptr<plan_fftw<std::complex<float>, direction::backward>> cbackward;
-    mutable std::unique_ptr<plan_fftw<std::complex<double>, direction::forward>> zforward;
-    mutable std::unique_ptr<plan_fftw<std::complex<double>, direction::backward>> zbackward;
+    mutable std::vector<plan_fftw<std::complex<float>, direction::forward>> cforward;
+    mutable std::vector<plan_fftw<std::complex<float>, direction::backward>> cbackward;
+    mutable std::vector<plan_fftw<std::complex<double>, direction::forward>> zforward;
+    mutable std::vector<plan_fftw<std::complex<double>, direction::backward>> zbackward;
 };
 
 /*!
