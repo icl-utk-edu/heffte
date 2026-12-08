@@ -381,10 +381,28 @@ void test_1d_r2r(){
     test_1d_r2r<cos_tag, sin_tag, double>();
 }
 
+#ifdef Heffte_ENABLE_FFTW
+void fftw_check_alignment() {
+    std::vector<float> vec(20, 2);
+    bool has_alignment = false;
+    for (int shift : {0, 1, 2, 3, 4}) {
+        if (fftwf_alignment_of(vec.data() + shift) != 0) {
+            has_alignment = true;
+            break;
+        }
+    }
+    if (has_alignment)
+        current_test<float, using_nompi>("fftw has AVX alignment");
+    else
+        current_test<float, using_nompi>("fftw no-alignment");
+}
+#endif
+
 void test_1d_all(){
     test_1d<backend::stock>();
     test_1d_r2r<backend::stock_cos, backend::stock_sin>();
     #ifdef Heffte_ENABLE_FFTW
+    fftw_check_alignment();
     test_1d<backend::fftw>();
     test_1d_r2r<backend::fftw_cos, backend::fftw_sin>();
     #endif
