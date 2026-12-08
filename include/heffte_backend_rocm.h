@@ -115,7 +115,7 @@ namespace rocm {
                         scalar_type const source[], scalar_type destination[]);
 
     /*!
-     * \ingroup hefftecuda
+     * \ingroup heffterocm
      * \brief Implementation of Cosine Transform pre-post processing methods using CUDA.
      */
     struct cos_pre_pos_processor{
@@ -137,7 +137,7 @@ namespace rocm {
         }
     };
     /*!
-     * \ingroup hefftecuda
+     * \ingroup heffterocm
      * \brief Implementation of Sine Transform pre-post processing methods using CUDA.
      */
     struct sin_pre_pos_processor{
@@ -159,7 +159,7 @@ namespace rocm {
         }
     };
     /*!
-     * \ingroup hefftecuda
+     * \ingroup heffterocm
      * \brief Implementation of Cosine Transform of type 1 pre-post processing methods using CUDA.
      */
     struct cos1_pre_pos_processor{

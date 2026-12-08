@@ -122,7 +122,7 @@ namespace oapi {
                         scalar_type const source[], scalar_type destination[]);
 
     /*!
-     * \ingroup hefftecuda
+     * \ingroup heffteoneapi
      * \brief Implementation of Cosine Transform pre-post processing methods using CUDA.
      */
     struct cos_pre_pos_processor{
@@ -144,7 +144,7 @@ namespace oapi {
         }
     };
     /*!
-     * \ingroup hefftecuda
+     * \ingroup heffteoneapi
      * \brief Implementation of Cosine Transform pre-post processing methods using CUDA.
      */
     struct sin_pre_pos_processor{
@@ -209,7 +209,7 @@ namespace backend{
         using stream_type = std::reference_wrapper<sycl::queue>;
     };
     /*!
-     * \ingroup heffterocm
+     * \ingroup heffteoneapi
      * \brief In oneAPI mode, the default GPU backend is onemkl.
      */
     template<> struct default_backend<tag::gpu>{
@@ -218,7 +218,7 @@ namespace backend{
     };
 
     /*!
-     * \ingroup heffterocm
+     * \ingroup heffteoneapi
      * \brief Specialization for the data operations in ROCm mode.
      */
     template<> struct data_manipulator<tag::gpu> {
