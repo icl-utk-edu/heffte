@@ -149,6 +149,54 @@ void test_fft3d_r2c_vectors(MPI_Comm comm){
     } // different option variants
 }
 
+template<typename backend_tag, int h0, int h1, int h2>
+void test_fft3d_r2c_batch(MPI_Comm comm){
+    using location_tag = typename backend::buffer_traits<backend_tag>::location;
+    int const batch_size = 4;
+
+    int const num_ranks = mpi::comm_size(comm);
+    current_test<double, using_mpi, backend_tag> name(std::string("-np ") + std::to_string(num_ranks) + "  test batch fft3d_r2c", comm);
+
+    int const me = mpi::comm_rank(comm);
+    box3d<> const rworld = {{0, 0, 0}, {h0, h1, h2}};
+    auto world_input = make_data<double>(batch_size, rworld);
+
+    backend::device_instance<location_tag> device;
+
+    for(auto const &options : make_all_options<backend_tag>()){
+    for(int dim = 0; dim < 3; dim++){
+        box3d<> const cworld = rworld.r2c(dim);
+        auto world_fft       = get_subboxes(batch_size, rworld, cworld, forward_fft<backend_tag>(rworld, world_input, batch_size));
+
+        std::array<int,3> split = heffte::proc_setup_min_surface(rworld, num_ranks);
+
+        std::vector<box3d<>> rboxes = heffte::split_world(rworld, split);
+        std::vector<box3d<>> cboxes = heffte::split_world(cworld, split);
+
+        assert(rboxes.size() == static_cast<size_t>(num_ranks));
+        assert(cboxes.size() == static_cast<size_t>(num_ranks));
+
+        box3d<> const inbox  = rboxes[me];
+        box3d<> const outbox = cboxes[me];
+
+        auto local_input   = input_maker<backend_tag, double>::select(batch_size, rworld, inbox, world_input);
+        auto reference_fft = get_subboxes(batch_size, cworld, outbox, world_fft);
+
+        heffte::fft3d_r2c<backend_tag> fft(inbox, outbox, dim, comm, options);
+
+        auto result = make_buffer_container<std::complex<double>>(device.stream(), batch_size * fft.size_outbox());
+
+        fft.forward(batch_size, local_input.data(), result.data());
+        tassert(approx(result, reference_fft));
+
+        auto backward_result = make_buffer_container<double>(device.stream(), batch_size * fft.size_inbox());
+
+        fft.backward(batch_size, result.data(), backward_result.data(), heffte::scale::full);
+        tassert(approx(local_input, backward_result));
+    }
+    } // different option variants
+}
+
 template<typename backend_tag, typename scalar_type, int h0, int h1>
 void test_fft3d_r2c_vectors_2d(MPI_Comm comm){
     // works with ranks 4
@@ -282,7 +330,24 @@ void perform_vector_test_2d(MPI_Comm const comm){
     test_fft3d_r2c_vectors_2d<backend::onemkl, double, ddimx, ddimy>(comm);
     #endif
 }
-
+template<int ddimx, int ddimy, int ddimz>
+void perform_batch_test(MPI_Comm const comm){
+    #ifdef Heffte_ENABLE_FFTW
+    test_fft3d_r2c_batch<backend::fftw, ddimx, ddimy, ddimz>(comm);
+    #endif
+    #ifdef Heffte_ENABLE_MKL
+    test_fft3d_r2c_batch<backend::mkl, ddimx, ddimy, ddimz>(comm);
+    #endif
+    #ifdef Heffte_ENABLE_CUDA
+    test_fft3d_r2c_batch<backend::cufft, ddimx, ddimy, ddimz>(comm);
+    #endif
+    #ifdef Heffte_ENABLE_ROCM
+    test_fft3d_r2c_batch<backend::rocfft, ddimx, ddimy, ddimz>(comm);
+    #endif
+    #ifdef Heffte_ENABLE_ONEAPI
+    test_fft3d_r2c_batch<backend::onemkl, ddimx, ddimy, ddimz>(comm);
+    #endif
+}
 void perform_tests(MPI_Comm const comm){
     all_tests<> name("heffte::fft_r2c class");
     int const num_ranks = mpi::comm_size(comm);
@@ -290,21 +355,26 @@ void perform_tests(MPI_Comm const comm){
     switch(num_ranks){
         case 1:
             perform_array_test<3, 4, 5, 3, 4, 5>(comm);
+            perform_batch_test<3, 4, 5>(comm);
             break;
         case 2:
             perform_array_test<9, 9, 9, 9, 9, 9>(comm);
+            perform_batch_test<9, 9, 9>(comm);
             break;
         case 4:
             perform_vector_test_2d<11, 12, 10, 19>(comm);
             break;
         case 6:
             perform_vector_test<11, 11, 20, 10, 10, 11>(comm);
+            perform_batch_test<10, 10, 11>(comm);
             break;
         case 8:
             perform_vector_test<12, 12, 10, 15, 15, 18>(comm);
+            perform_batch_test<15, 15, 18>(comm);
             break;
         case 12:
             perform_array_test<21, 20, 20, 20, 20, 20>(comm);
+            perform_batch_test<15, 20, 15>(comm);
             break;
         default:
             throw std::runtime_error("No test for the given number of ranks!");
