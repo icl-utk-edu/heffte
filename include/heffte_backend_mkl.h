@@ -11,7 +11,7 @@
 
 #ifdef Heffte_ENABLE_MKL
 
-#include "mkl_dfti.h"
+#include "mkl.h"
 
 /*!
  * \ingroup fft3d
@@ -101,10 +101,17 @@ struct plan_mkl{
         check_error( DftiSetValue(plan, DFTI_NUMBER_OF_TRANSFORMS, static_cast<MKL_LONG>(howmanyffts)), "mkl set howmany");
         check_error( DftiSetValue(plan, DFTI_PLACEMENT, DFTI_INPLACE), "mkl set in place");
         MKL_LONG lstride[] = {0, static_cast<MKL_LONG>(stride)};
+        #if INTEL_MKL_VERSION >= 20260300
+        check_error( DftiSetValue(plan, DFTI_FWD_STRIDES, lstride), "mkl set istride");
+        check_error( DftiSetValue(plan, DFTI_BWD_STRIDES, lstride), "mkl set ostride");
+        check_error( DftiSetValue(plan, DFTI_FWD_DISTANCE, static_cast<MKL_LONG>(dist)), "mkl set idist");
+        check_error( DftiSetValue(plan, DFTI_BWD_DISTANCE, static_cast<MKL_LONG>(dist)), "mkl set odist");
+        #else
         check_error( DftiSetValue(plan, DFTI_INPUT_STRIDES, lstride), "mkl set istride");
         check_error( DftiSetValue(plan, DFTI_OUTPUT_STRIDES, lstride), "mkl set ostride");
         check_error( DftiSetValue(plan, DFTI_INPUT_DISTANCE, static_cast<MKL_LONG>(dist)), "mkl set idist");
         check_error( DftiSetValue(plan, DFTI_OUTPUT_DISTANCE, static_cast<MKL_LONG>(dist)), "mkl set odist");
+        #endif
         check_error( DftiCommitDescriptor(plan), "mkl commit");
     }
     /*!
@@ -128,10 +135,17 @@ struct plan_mkl{
         check_error( DftiSetValue(plan, DFTI_NUMBER_OF_TRANSFORMS, static_cast<MKL_LONG>(howmanyffts)), "mkl set howmany");
         check_error( DftiSetValue(plan, DFTI_PLACEMENT, DFTI_INPLACE), "mkl set in place");
         MKL_LONG lstride[] = {0, static_cast<MKL_LONG>(embed[0]), static_cast<MKL_LONG>(embed[1])};
+        #if INTEL_MKL_VERSION >= 20260300
+        check_error( DftiSetValue(plan, DFTI_FWD_STRIDES, lstride), "mkl set istride");
+        check_error( DftiSetValue(plan, DFTI_BWD_STRIDES, lstride), "mkl set ostride");
+        check_error( DftiSetValue(plan, DFTI_FWD_DISTANCE, static_cast<MKL_LONG>(dist)), "mkl set idist");
+        check_error( DftiSetValue(plan, DFTI_BWD_DISTANCE, static_cast<MKL_LONG>(dist)), "mkl set odist");
+        #else
         check_error( DftiSetValue(plan, DFTI_INPUT_STRIDES, lstride), "mkl set istride");
         check_error( DftiSetValue(plan, DFTI_OUTPUT_STRIDES, lstride), "mkl set ostride");
         check_error( DftiSetValue(plan, DFTI_INPUT_DISTANCE, static_cast<MKL_LONG>(dist)), "mkl set idist");
         check_error( DftiSetValue(plan, DFTI_OUTPUT_DISTANCE, static_cast<MKL_LONG>(dist)), "mkl set odist");
+        #endif
         check_error( DftiCommitDescriptor(plan), "mkl commit");
 
     }
@@ -339,6 +353,12 @@ struct plan_mkl_r2c{
         check_error( DftiSetValue(plan, DFTI_PLACEMENT, DFTI_NOT_INPLACE), "mkl set not in place r2c");
         check_error( DftiSetValue(plan, DFTI_CONJUGATE_EVEN_STORAGE, DFTI_COMPLEX_COMPLEX), "mkl conj storage cc");
         MKL_LONG lstride[] = {0, static_cast<MKL_LONG>(stride)};
+        #if INTEL_MKL_VERSION >= 20260300
+        check_error( DftiSetValue(plan, DFTI_FWD_STRIDES, lstride), "mkl set istride r2c");
+        check_error( DftiSetValue(plan, DFTI_BWD_STRIDES, lstride), "mkl set ostride r2c");
+        check_error( DftiSetValue(plan, DFTI_FWD_DISTANCE, static_cast<MKL_LONG>(rdist)), "mkl set rdist r2c");
+        check_error( DftiSetValue(plan, DFTI_BWD_DISTANCE, static_cast<MKL_LONG>(cdist)), "mkl set cdist r2c");
+        #else
         check_error( DftiSetValue(plan, DFTI_INPUT_STRIDES, lstride), "mkl set istride r2c");
         check_error( DftiSetValue(plan, DFTI_OUTPUT_STRIDES, lstride), "mkl set ostride r2c");
         if (dir == direction::forward){
@@ -348,6 +368,7 @@ struct plan_mkl_r2c{
             check_error( DftiSetValue(plan, DFTI_OUTPUT_DISTANCE, static_cast<MKL_LONG>(rdist)), "mkl set back rdist r2c");
             check_error( DftiSetValue(plan, DFTI_INPUT_DISTANCE, static_cast<MKL_LONG>(cdist)), "mkl set back cdist r2c");
         }
+        #endif
         check_error( DftiCommitDescriptor(plan), "mkl commit r2c");
     }
 
