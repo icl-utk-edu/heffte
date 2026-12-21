@@ -395,59 +395,27 @@ public:
     //! \brief Constructor, specifies the box and dimension.
     template<typename index>
     onemkl_executor(sycl::queue &inq, box3d<index> const box, int dimension) :
-        q(inq),
-        size(box.size[dimension]), size2(0),
-        howmanyffts(fft1d_get_howmany(box, dimension)),
-        stride(fft1d_get_stride(box, dimension)),
-        dist((dimension == box.order[0]) ? size : 1),
+        q(inq), vals(box, dimension),
         blocks((dimension == box.order[1]) ? box.osize(2) : 1),
         block_stride(box.osize(0) * box.osize(1)),
         total_size(box.count()),
-        embed({0, static_cast<MKL_LONG>(stride)}),
         init_cplan(false), init_zplan(false),
-        cplan(size), zplan(size)
+        cplan(vals.size), zplan(vals.size)
     {}
     //! \brief Merges two FFTs into one.
     template<typename index>
     onemkl_executor(sycl::queue &inq, box3d<index> const box, int dir1, int dir2) :
-        q(inq), blocks(1), block_stride(0), total_size(box.count()),
-        init_cplan(false), init_zplan(false), cplan({size, size2}), zplan({size, size2})
-    {
-        int odir1 = box.find_order(dir1);
-        int odir2 = box.find_order(dir2);
-
-        if (std::min(odir1, odir2) == 0 and std::max(odir1, odir2) == 1){
-            size = box.osize(0);
-            size2 = box.osize(1);
-            stride = 1;
-            dist = size * size2;
-            embed = {0, static_cast<MKL_LONG>(stride), static_cast<MKL_LONG>(size)};
-            howmanyffts = box.osize(2);
-        }else if (std::min(odir1, odir2) == 1 and std::max(odir1, odir2) == 2){
-            size = box.osize(1);
-            size2 = box.osize(2);
-            stride = box.osize(0);
-            dist = 1;
-            embed = {0, static_cast<MKL_LONG>(stride), static_cast<MKL_LONG>(size) * static_cast<MKL_LONG>(stride)};
-            howmanyffts = box.osize(0);
-        }else{ // case of directions (0, 2)
-            size = box.osize(0);
-            size2 = box.osize(2);
-            stride = 1;
-            dist = size;
-            embed = {0, static_cast<MKL_LONG>(stride), static_cast<MKL_LONG>(box.osize(1)) * static_cast<MKL_LONG>(box.osize(0))};
-            howmanyffts = box.osize(1);
-        }
-    }
+        q(inq), vals(box, dir1, dir2), blocks(1), block_stride(0), total_size(box.count()),
+        init_cplan(false), init_zplan(false),
+        cplan({vals.size, vals.size2}), zplan({vals.size, vals.size2})
+    {}
     //! \brief Merges two FFTs into one.
     template<typename index>
     onemkl_executor(sycl::queue &inq, box3d<index> const box) :
-        q(inq),
-        size(box.size[0]), size2(box.size[1]), howmanyffts(box.size[2]),
-        stride(0), dist(0),
+        q(inq), vals(box),
         blocks(1), block_stride(0), total_size(box.count()),
         init_cplan(false), init_zplan(false),
-        cplan({howmanyffts, size2, size}), zplan({howmanyffts, size2, size})
+        cplan({vals.howmanyffts, vals.size2, vals.size}), zplan({vals.howmanyffts, vals.size2, vals.size})
     {}
 
     //! \brief Forward fft, float-complex case.
@@ -511,47 +479,106 @@ private:
     void make_plan(onemkl_plan_type &plan) const{
 #if INTEL_MKL_VERSION >= 20250100
         oneapi::mkl::dft::config_value const in_place = oneapi::mkl::dft::config_value::INPLACE;
-        auto const &strides = embed;
+        auto const &strides = vals.embed;
 #else
         DFTI_CONFIG_VALUE const in_place = DFTI_INPLACE;
-        MKL_LONG const* const strides = embed.data();
+        MKL_LONG const* const strides = vals.embed.data();
 #endif
-        if (dist == 0){
+        if (vals.dist == 0){
             plan.set_value(oneapi::mkl::dft::config_param::NUMBER_OF_TRANSFORMS, 1);
             plan.set_value(oneapi::mkl::dft::config_param::PLACEMENT, in_place);
-        }else if (size2 == 0){
-            plan.set_value(oneapi::mkl::dft::config_param::NUMBER_OF_TRANSFORMS, (MKL_LONG) howmanyffts);
+        }else if (vals.size2 == 0){
+            plan.set_value(oneapi::mkl::dft::config_param::NUMBER_OF_TRANSFORMS, (MKL_LONG) vals.howmanyffts);
             plan.set_value(oneapi::mkl::dft::config_param::PLACEMENT, in_place);
             plan.set_value(oneapi::mkl::dft::config_param::FWD_STRIDES, strides);
             plan.set_value(oneapi::mkl::dft::config_param::BWD_STRIDES, strides);
-            plan.set_value(oneapi::mkl::dft::config_param::FWD_DISTANCE, (MKL_LONG) dist);
-            plan.set_value(oneapi::mkl::dft::config_param::BWD_DISTANCE, (MKL_LONG) dist);
+            plan.set_value(oneapi::mkl::dft::config_param::FWD_DISTANCE, (MKL_LONG) vals.dist);
+            plan.set_value(oneapi::mkl::dft::config_param::BWD_DISTANCE, (MKL_LONG) vals.dist);
         }else{
-            plan.set_value(oneapi::mkl::dft::config_param::NUMBER_OF_TRANSFORMS, (MKL_LONG) howmanyffts);
+            plan.set_value(oneapi::mkl::dft::config_param::NUMBER_OF_TRANSFORMS, (MKL_LONG) vals.howmanyffts);
             plan.set_value(oneapi::mkl::dft::config_param::PLACEMENT, in_place);
             plan.set_value(oneapi::mkl::dft::config_param::FWD_STRIDES, strides);
             plan.set_value(oneapi::mkl::dft::config_param::BWD_STRIDES, strides);
-            plan.set_value(oneapi::mkl::dft::config_param::FWD_DISTANCE, (MKL_LONG) dist);
-            plan.set_value(oneapi::mkl::dft::config_param::BWD_DISTANCE, (MKL_LONG) dist);
+            plan.set_value(oneapi::mkl::dft::config_param::FWD_DISTANCE, (MKL_LONG) vals.dist);
+            plan.set_value(oneapi::mkl::dft::config_param::BWD_DISTANCE, (MKL_LONG) vals.dist);
         }
 
         plan.commit(q);
         q.wait();
 
-        if (std::is_same<oneapi::mkl::dft::descriptor<oneapi::mkl::dft::precision::SINGLE, oneapi::mkl::dft::domain::COMPLEX>, onemkl_plan_type>::value)
+        if (std::is_same<fft_float, onemkl_plan_type>::value)
             init_cplan = true;
         else
             init_zplan = true;
     }
 
+    /*!
+     * \brief sets the initialization of sizes
+     *
+     * The cplan and zplan have to be initialized in the constructor and in some versions of OneAPI
+     * cannot be reinitialized. The 2D logic of setting the correct sizes is places here,
+     * then the ready values can be used to initialize the plans.
+     */
+    struct fft_values {
+        //! 1D case
+        template<typename index>
+        fft_values(box3d<index> const box, int dir) :
+            size(box.size[dir]), size2(0),
+            howmanyffts(fft1d_get_howmany(box, dir)),
+            stride(fft1d_get_stride(box, dir)),
+            dist((dir == box.order[0]) ? size : 1),
+            embed({0, static_cast<MKL_LONG>(stride)})
+        {}
+        //! 2D case
+        template<typename index>
+        fft_values(box3d<index> const box, int dir1, int dir2)
+        {
+            int odir1 = box.find_order(dir1);
+            int odir2 = box.find_order(dir2);
+
+            if (std::min(odir1, odir2) == 0 and std::max(odir1, odir2) == 1){
+                size = box.osize(0);
+                size2 = box.osize(1);
+                stride = 1;
+                dist = size * size2;
+                embed = {0, static_cast<MKL_LONG>(stride), static_cast<MKL_LONG>(size)};
+                howmanyffts = box.osize(2);
+            }else if (std::min(odir1, odir2) == 1 and std::max(odir1, odir2) == 2){
+                size = box.osize(1);
+                size2 = box.osize(2);
+                stride = box.osize(0);
+                dist = 1;
+                embed = {0, static_cast<MKL_LONG>(stride), static_cast<MKL_LONG>(size) * static_cast<MKL_LONG>(stride)};
+                howmanyffts = box.osize(0);
+            }else{ // case of directions (0, 2)
+                size = box.osize(0);
+                size2 = box.osize(2);
+                stride = 1;
+                dist = size;
+                embed = {0, static_cast<MKL_LONG>(stride), static_cast<MKL_LONG>(box.osize(1)) * static_cast<MKL_LONG>(box.osize(0))};
+                howmanyffts = box.osize(1);
+            }
+        }
+        //! 3D case
+        template<typename index>
+        fft_values(box3d<index> const box) :
+            size(box.size[0]), size2(box.size[1]), howmanyffts(box.size[2]),
+            stride(0), dist(0)
+        {}
+        int size, size2, howmanyffts, stride, dist;
+        std::vector<int64_t> embed;
+    };
+
     sycl::queue &q;
-    int size, size2, howmanyffts, stride, dist, blocks, block_stride, total_size;
-    std::vector<int64_t> embed;
+    fft_values vals;
+    int blocks, block_stride, total_size;
 
     mutable event_chainer chainer;
     mutable bool init_cplan, init_zplan;
-    mutable oneapi::mkl::dft::descriptor<oneapi::mkl::dft::precision::SINGLE, oneapi::mkl::dft::domain::COMPLEX> cplan;
-    mutable oneapi::mkl::dft::descriptor<oneapi::mkl::dft::precision::DOUBLE, oneapi::mkl::dft::domain::COMPLEX> zplan;
+    using fft_float  = oneapi::mkl::dft::descriptor<oneapi::mkl::dft::precision::SINGLE, oneapi::mkl::dft::domain::COMPLEX>;
+    using fft_double = oneapi::mkl::dft::descriptor<oneapi::mkl::dft::precision::DOUBLE, oneapi::mkl::dft::domain::COMPLEX>;
+    mutable fft_float cplan;
+    mutable fft_double zplan;
 };
 
 /*!
